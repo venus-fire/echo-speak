@@ -21,6 +21,12 @@ shipped artifact and is also the source.
    to users.
 4. The community directory reads `manifest.json` from the default branch HEAD, so
    commit before submitting.
+5. Submission is at community.obsidian.md with an Obsidian account whose GitHub is
+   linked; the directory picks the repo up from there. The `id` must stay unique
+   and must never contain `obsidian`.
+6. Before publishing, download the release assets back and compare checksums with
+   the working copy. A release that does not match the tested file is the failure
+   mode that reaches users silently.
 
 ## Rules for this repo
 
