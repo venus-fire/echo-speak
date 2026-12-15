@@ -1,0 +1,10 @@
+{
+  "id": "echo-speak",
+  "name": "Echo Speak",
+  "version": "1.8.0",
+  "minAppVersion": "1.4.0",
+  "description": "Read the open note or selection aloud through any OpenAI-compatible speech server, local or remote, with chunk highlighting and a floating player.",
+  "author": "Venus Fire",
+  "authorUrl": "https://github.com/venus-fire",
+  "isDesktopOnly": false
+}

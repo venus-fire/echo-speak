@@ -1,0 +1,40 @@
+# AGENTS.md — echo-speak
+
+Obsidian community plugin. Single-file CommonJS, no build step: `main.js` is the
+shipped artifact and is also the source.
+
+## Layout
+
+- `main.js` — the plugin. Ends with `module.exports = EchoSpeak`.
+- `manifest.json` — id `echo-speak`. `version` must equal the git tag of the
+  release; `isDesktopOnly: false` is deliberate (mobile supported, remote mode only).
+- `versions.json` — plugin version to minimum app version, one line per release.
+- `README.md` — user-facing setup and privacy notes.
+- `LICENSE` — MIT.
+
+## Release procedure
+
+1. Bump `version` in `manifest.json` and add the same version to `versions.json`.
+2. Commit, then create a GitHub release whose tag is exactly that version.
+3. Attach `main.js` and `manifest.json` as release assets. Obsidian downloads
+   those files from the matching tag, so a release without assets is invisible
+   to users.
+4. The community directory reads `manifest.json` from the default branch HEAD, so
+   commit before submitting.
+
+## Rules for this repo
+
+- **No personal endpoints, paths, or tokens.** Everything is a setting with an
+  empty default. The plugin ships to strangers; a default that points at one
+  machine is both useless and a privacy leak.
+- **No telemetry, no analytics, no remote code.** Reviewers reject it, and the
+  plugin's value is that the only network call is the one the user configured.
+- **Highlight without selection.** `editor.setSelection` is never called; the
+  range is painted with the CSS Custom Highlight API. See the vault skill
+  `obsidian-plugin-authoring` for the pattern and its pitfalls.
+- **Keep `main.js` self-contained.** No bundler, no `node_modules`. `require('fs')`
+  must stay optional (`try`/`catch` plus a `HAS_FS` flag) or the plugin stops
+  loading on mobile.
+- **Test before every release.** `node --check main.js`, then drive the class with
+  a stubbed `require('obsidian')`: settings render, mode request shapes, the
+  floating bar placement, and that `setSelection` is never called.
