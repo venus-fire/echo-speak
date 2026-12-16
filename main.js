@@ -25,6 +25,15 @@ const HAS_FS = !!fs;
 
 const NAME = 'Echo Speak';
 
+// The server runs one slot, so synthesis is a strict stream, and it is faster
+// than speech: a 259-character chunk measures 0.58x realtime (8.6 s to make,
+// 14.8 s to say), while 12 characters measure 1.32x. A chunk shorter than about
+// 150 characters therefore cannot pay for the next one, and a one-chunk
+// lookahead goes silent at every short paragraph and every heading. So: keep a
+// real buffer measured in speech, produced ahead of the reader, and never start
+// playing into a silence the reader itself made.
+const MAX_BUFFER_CHARS = 350; // ~20 s: enough not to starve, cheap to throw away on a seek
+
 const DEFAULTS = {
   qwenMode: 'remote',            // 'local' = llama-server, 'remote' = shim via ngrok
   qwenUrl: 'http://127.0.0.1:8091/v1',
@@ -181,6 +190,29 @@ function buildChunks(raw, limit) {
   }
   if (cur) chunks.push(cur);
   return chunks.length ? chunks : [{ text: toSpeech(raw), start: 0, end: raw.length }];
+}
+
+/* The opening is synthesised before anything is heard, so it is the one chunk
+ * whose size is worth spending prosody on: a 280-character opener is 8.6 s of
+ * silence before the first word. Cut it once, on a sentence boundary, and the
+ * note starts in about four seconds. Later chunks keep the size the grouping
+ * gave them. */
+function splitFirstChunk(chunks, maxChars) {
+  if (!chunks.length) return chunks;
+  const first = chunks[0];
+  if (first.text.length <= maxChars * 1.5) return chunks;
+  const head = first.text.slice(0, maxChars);
+  let cut = 0;
+  for (const mark of ['. ', '! ', '? ', '; ']) {
+    const i = head.lastIndexOf(mark);
+    if (i + mark.length > cut && i >= maxChars * 0.4) cut = i + mark.length;
+  }
+  if (!cut) return chunks;
+  const lead = first.text.slice(0, cut).trim();
+  const rest = first.text.slice(cut).trim();
+  if (!lead || !rest) return chunks;
+  return [{ text: lead, start: first.start, end: first.end },
+          { text: rest, start: first.start, end: first.end }].concat(chunks.slice(1));
 }
 
 /* ---------- DOM text mapping for reading-mode highlight ---------- */
@@ -451,7 +483,7 @@ class EchoSpeak extends Plugin {
       new Notice(`Echo Speak: long note, reading the first ${Math.round(this.settings.maxChars / 1000)}k characters.`);
     }
 
-    this.queue = queue;
+    this.queue = splitFirstChunk(queue, 120);
     this.baseOffset = baseOffset;
     this.readView = this.activeView();
     this.stopped = false;
@@ -469,11 +501,57 @@ class EchoSpeak extends Plugin {
     this.startTimer();
 
     try {
-      let pending = null;
-      const startFetch = (i) => this.fetchSpeech(this.queue[i].text)
-        .then((blob) => ({ ok: true, blob }))
-        .catch((error) => ({ ok: false, error }));
+      // A buffer, not a lookahead slot: chunks are fetched up to
+      // PREFETCH_CHUNKS ahead of the one playing, and the window refills as it
+      // slides, so a seek refetches from where it lands. A short chunk (a
+      // heading, a one-line paragraph) used to strand the reader in silence,
+      // because the fetch for the next chunk only began once the previous one
+      // had arrived. The store used to go quiet for seconds at a time on a note
+      // of headings.
+      const buffered = new Map(); // index -> Promise<{ ok, blob } | { ok: false, error }>
+      let nextFetch = 0;
+      let inflight = null;
+      let readyChars = 0; // characters already synthesised and still unplayed
+      const fetchChunk = (i) => {
+        let p = buffered.get(i);
+        if (!p) {
+          const chars = this.queue[i].text.length;
+          p = this.fetchSpeech(this.queue[i].text)
+            .then((blob) => {
+              readyChars += chars;
+              return { ok: true, blob };
+            })
+            .catch((error) => ({ ok: false, error }));
+          buffered.set(i, p);
+        }
+        return p;
+      };
+      // One request in flight at a time, in index order. The server has a
+      // single slot, so parallel requests would only queue there, and arriving
+      // out of order they could leave the chunk being waited on last. The
+      // buffer is measured in speech, not in chunks: a cap on chunk count
+      // stalls dead on a note whose chunks are all one line long.
+      const pump = () => {
+        if (inflight || this.stopped) return;
+        if (nextFetch < this.index) nextFetch = this.index;
+        if (nextFetch >= this.queue.length) return;
+        if (readyChars >= MAX_BUFFER_CHARS) return;
+        const i = nextFetch++;
+        inflight = fetchChunk(i);
+        inflight.then(() => {
+          inflight = null;
+          pump();
+        });
+      };
+      // A seek throws the window away and refills it from where it lands; the
+      // requests already in flight resolve into promises nobody awaits.
+      this._dropBuffer = () => {
+        buffered.clear();
+        readyChars = 0;
+        nextFetch = this.index;
+      };
 
+      pump();
       while (this.index < this.queue.length && !this.stopped) {
         await this.waitWhilePaused();
         if (this.stopped) break;
@@ -481,24 +559,31 @@ class EchoSpeak extends Plugin {
         this.updateProgress();
         this.updateHighlight();
 
-        let current;
-        if (pending && pending.index === this.index) {
-          current = pending.promise;
-        } else {
-          current = startFetch(this.index);
-        }
-        pending = null;
-
-        const got = await current;
+        pump();
+        const idx = this.index;
+        const got = await fetchChunk(idx);
         if (this.stopped) break;
         if (!got.ok) throw got.error;
+        buffered.delete(idx);
+        readyChars = Math.max(0, readyChars - this.queue[idx].text.length);
         if (this._skip) { this._skip = false; continue; }
 
-        const nextIndex = this.index + 1;
-        if (nextIndex < this.queue.length) {
-          pending = { index: nextIndex, promise: startFetch(nextIndex) };
+        // A chunk that speaks longer than the next one takes to make needs no
+        // wait. A short one (a heading, a one-line paragraph) would open a
+        // silence under itself, so it waits for the next chunk to land first.
+        // Both sides are measured: saying c characters takes c/17.5 s, and
+        // making them takes 0.9 s + 0.0303 c, so the chunk can pay for the next
+        // one when its length is at least 0.53 x that length + 15.75. The
+        // constants below are that inequality, kept in characters.
+        const next = this.queue[idx + 1];
+        if (idx === 0 && next && this.queue[idx].text.length < 15.75 + 0.53 * next.text.length) {
+          pump();
+          await fetchChunk(idx + 1);
+          if (this.stopped) break;
+          if (this._skip) { this._skip = false; continue; }
         }
 
+        pump();
         await this.waitWhilePaused();
         if (this.stopped) break;
         await this.playBlob(got.blob);

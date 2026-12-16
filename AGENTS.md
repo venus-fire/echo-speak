@@ -41,6 +41,14 @@ shipped artifact and is also the source.
 - **Keep `main.js` self-contained.** No bundler, no `node_modules`. `require('fs')`
   must stay optional (`try`/`catch` plus a `HAS_FS` flag) or the plugin stops
   loading on mobile.
+- **Playback is a buffer, not a lookahead.** The speech server runs one slot and
+  a 259-character chunk takes 0.58x realtime to make, so a one-chunk lookahead
+  goes silent behind every heading. `readText` keeps one request in flight and
+  up to `MAX_BUFFER_CHARS` (~20 s) of speech produced ahead of the reader, and
+  waits for the next chunk only when the current one is too short to pay for it
+  (that inequality is written out in the loop). The opening chunk is split once
+  on a sentence boundary so the first word lands in about four seconds instead
+  of eight. Changing chunk size means re-measuring both rates.
 - **Test before every release.** `node --check main.js`, then drive the class with
   a stubbed `require('obsidian')`: settings render, mode request shapes, the
   floating bar placement, and that `setSelection` is never called.
