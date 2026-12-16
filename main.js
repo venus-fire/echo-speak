@@ -501,13 +501,12 @@ class EchoSpeak extends Plugin {
     this.startTimer();
 
     try {
-      // A buffer, not a lookahead slot: chunks are fetched up to
-      // PREFETCH_CHUNKS ahead of the one playing, and the window refills as it
-      // slides, so a seek refetches from where it lands. A short chunk (a
-      // heading, a one-line paragraph) used to strand the reader in silence,
-      // because the fetch for the next chunk only began once the previous one
-      // had arrived. The store used to go quiet for seconds at a time on a note
-      // of headings.
+      // A buffer, not a lookahead slot: one chunk is kept in flight and the
+      // store is produced up to MAX_BUFFER_CHARS ahead of the reader, refilling
+      // as the index slides, so a seek refetches from where it lands. A short
+      // chunk (a heading, a one-line paragraph) used to strand the reader in
+      // silence, because the fetch for the next chunk only began once the
+      // previous one had arrived.
       const buffered = new Map(); // index -> Promise<{ ok, blob } | { ok: false, error }>
       let nextFetch = 0;
       let inflight = null;
