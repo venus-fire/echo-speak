@@ -91,27 +91,42 @@ const check = (ok, label) => { console.log((ok ? 'PASS ' : 'FAIL ') + label); if
   check(Object.keys(plugin.commands).length >= 5, 'commands registered: ' + Object.keys(plugin.commands).join(','));
   check(!!events['editor-menu'], 'editor-menu event registered');
 
-  // Selection present -> one menu item, correct title, and it reads the selection.
+  // Selection present -> two items, "Read from here" first, then the selection.
   let readCalls = [];
   plugin.readText = (text, base) => readCalls.push({ text, base });
-  const items = [];
+  const makeMenu = () => {
+    const items = [];
+    return { items, addItem: (cb) => { const it = { setTitle(t) { it.title = t; return it; }, setIcon(i) { it.icon = i; return it; }, onClick(f) { it.click = f; return it; } }; cb(it); items.push(it); } };
+  };
   const editor = {
     getSelection: () => 'hello there',
     getCursor: () => ({ line: 0, ch: 0 }),
     posToOffset: () => 0,
+    getValue: () => 'first line\nhello there\nbeyond the cursor',
     setSelection: () => { throw new Error('setSelection was called'); },
   };
-  const menu = { addItem: (cb) => { const it = { setTitle(t) { it.title = t; return it; }, setIcon() { return it; }, onClick(f) { it.click = f; return it; } }; cb(it); items.push(it); } };
+  const menu = makeMenu();
   events['editor-menu'][0](menu, editor);
-  check(items.length === 1, 'menu item offered when a selection exists');
-  check(items[0] && items[0].title === 'Read selection aloud', 'menu title: ' + (items[0] && items[0].title));
-  items[0].click();
-  check(readCalls.length === 1 && readCalls[0].text === 'hello there', 'menu click reads the selection');
+  check(menu.items.length === 2, 'two menu items when a selection exists');
+  check(menu.items[0] && menu.items[0].title === 'Read from here', 'first menu item: ' + (menu.items[0] && menu.items[0].title));
+  check(menu.items[1] && menu.items[1].title === 'Read selection aloud', 'second menu item: ' + (menu.items[1] && menu.items[1].title));
 
-  // No selection -> no item.
-  const items2 = [];
-  events['editor-menu'][0]({ addItem: (cb) => { items2.push(1); } }, { getSelection: () => '   ' });
-  check(items2.length === 0, 'no menu item without a selection');
+  menu.items[0].click();
+  check(readCalls.length === 1 && readCalls[0].text === 'first line\nhello there\nbeyond the cursor' && readCalls[0].base === 0,
+    'Read from here starts at the cursor with the right base offset');
+
+  menu.items[1].click();
+  check(readCalls.length === 2 && readCalls[1].text === 'hello there', 'Read selection aloud reads the selection');
+
+  // No selection -> only the cursor entry.
+  const menu2 = makeMenu();
+  events['editor-menu'][0](menu2, Object.assign({}, editor, { getSelection: () => '   ' }));
+  check(menu2.items.length === 1 && menu2.items[0].title === 'Read from here', 'only Read from here without a selection');
+
+  // A read-mode (preview) editor has no getValue -> no cursor entry offered.
+  const menu3 = makeMenu();
+  events['editor-menu'][0](menu3, { getSelection: () => 'x', getCursor: () => ({ line: 0, ch: 0 }), posToOffset: () => 0 });
+  check(menu3.items.length === 1 && menu3.items[0].title === 'Read selection aloud', 'selection entry offered without an editable cursor');
 
   // Seek drops the buffer; finish clears the hook and never touches setSelection.
   let dropped = 0;

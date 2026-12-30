@@ -387,16 +387,26 @@ class EchoSpeak extends Plugin {
     this.addCommand({ id: 'toggle-pause', name: 'Pause / resume reading aloud', callback: () => this.togglePause() });
     this.addCommand({ id: 'stop', name: 'Stop reading aloud', callback: () => this.stop() });
 
-    // Right-click entry in the editor, offered only when there is a selection,
-    // because that is the one thing it can act on.
+    // Right-click entries in the editor. "Read from here" runs from the cursor
+    // to the end of the note and is always offered, since the cursor always
+    // exists. The selection entry sits below it and appears only when there is
+    // a selection, because that is the one thing it can act on.
     this.registerEvent(
       this.app.workspace.on('editor-menu', (menu, editor) => {
+        if (editor && typeof editor.getValue === 'function') {
+          menu.addItem((item) =>
+            item
+              .setTitle('Read from here')
+              .setIcon('volume-2')
+              .onClick(() => this.readFromCursor(editor))
+          );
+        }
         const sel = editor && typeof editor.getSelection === 'function' ? editor.getSelection() : '';
         if (!sel || !sel.trim()) return;
         menu.addItem((item) =>
           item
             .setTitle('Read selection aloud')
-            .setIcon('volume-2')
+            .setIcon('align-left')
             .onClick(() => this.readText(sel, this.selectionBaseOffset(editor)))
         );
       })
@@ -440,14 +450,14 @@ class EchoSpeak extends Plugin {
     }
   }
 
-  readFromCursor() {
+  readFromCursor(editorArg) {
     const view = this.activeView();
-    if (!view) {
+    const editor = editorArg || (view && view.editor);
+    if (!editor) {
       new Notice('Echo Speak: open a markdown note first.');
       return;
     }
-    const editor = view.editor;
-    if (!editor || typeof editor.getValue !== 'function') {
+    if (typeof editor.getValue !== 'function') {
       new Notice('Echo Speak: switch to edit mode to read from the cursor.');
       return;
     }
