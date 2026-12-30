@@ -387,6 +387,21 @@ class EchoSpeak extends Plugin {
     this.addCommand({ id: 'toggle-pause', name: 'Pause / resume reading aloud', callback: () => this.togglePause() });
     this.addCommand({ id: 'stop', name: 'Stop reading aloud', callback: () => this.stop() });
 
+    // Right-click entry in the editor, offered only when there is a selection,
+    // because that is the one thing it can act on.
+    this.registerEvent(
+      this.app.workspace.on('editor-menu', (menu, editor) => {
+        const sel = editor && typeof editor.getSelection === 'function' ? editor.getSelection() : '';
+        if (!sel || !sel.trim()) return;
+        menu.addItem((item) =>
+          item
+            .setTitle('Read selection aloud')
+            .setIcon('volume-2')
+            .onClick(() => this.readText(sel, this.selectionBaseOffset(editor)))
+        );
+      })
+    );
+
     this.addSettingTab(new EchoSettingTab(this.app, this));
   }
 
@@ -877,6 +892,7 @@ class EchoSpeak extends Plugin {
     this.index = target;
     this.currentChunk = this.queue[this.index];
     this._skip = true;
+    if (this._dropBuffer) this._dropBuffer();
     if (this.audio) {
       try { this.audio.pause(); } catch (e) { /* already gone */ }
     }
@@ -929,6 +945,7 @@ class EchoSpeak extends Plugin {
     this.queue = [];
     this.paused = false;
     this._skip = false;
+    this._dropBuffer = null;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;

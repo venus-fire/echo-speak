@@ -49,6 +49,8 @@ shipped artifact and is also the source.
   (that inequality is written out in the loop). The opening chunk is split once
   on a sentence boundary so the first word lands in about four seconds instead
   of eight. Changing chunk size means re-measuring both rates.
-- **Test before every release.** `node --check main.js`, then drive the class with
-  a stubbed `require('obsidian')`: settings render, mode request shapes, the
-  floating bar placement, and that `setSelection` is never called.
+- **Test before every release.** `node --check main.js`, then `node test/stub-check.js`,
+  which drives the class against a stubbed `require('obsidian')` and a fake DOM:
+  commands register, the selection context menu appears only when there is a
+  selection and reads it, a seek drops the buffered window, `finish` clears the
+  hook, and `setSelection` is never called. Extend it when behaviour changes.
