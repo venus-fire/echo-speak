@@ -67,7 +67,9 @@ global.HTMLElement = function () {};
 global.window = { addEventListener() {} };
 global.navigator = { userAgent: 'node' };
 
-const EchoSpeak = require(path.join(__dirname, '..', 'main.js'));
+const target = process.env.ECHO_SPEAK_MAIN || path.join(__dirname, '..', 'main.js');
+console.log('testing ' + target);
+const EchoSpeak = require(target);
 
 let fails = 0;
 const check = (ok, label) => { console.log((ok ? 'PASS ' : 'FAIL ') + label); if (!ok) fails++; };
